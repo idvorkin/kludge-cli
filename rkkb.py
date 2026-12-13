@@ -256,27 +256,64 @@ def reset(pid: int = typer.Option(None, parser=lambda s: int(s, 0)),
     send(pid, load_layout(pid), {}, write)
 
 
-KARABINER_CFG = Path.home() / ".config/karabiner/karabiner.json"
+KARABINER_AGENTS = Path(
+    "/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Elements Non-Privileged Agents v3.app"
+    "/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v3")
+KARABINER_CORE_AGENT = "org.pqrs.service.agent.Karabiner-Core-Service-v3"
+
+
+def karabiner_running() -> bool:
+    """Karabiner's user-level core agent is what seizes keyboards (the root daemon alone does not)."""
+    import subprocess
+    return subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{KARABINER_CORE_AGENT}"],
+                          capture_output=True).returncode == 0
+
+
+def karabiner_agents(action: str):
+    import subprocess
+    r = subprocess.run([str(KARABINER_AGENTS), action], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise typer.Exit(f"Karabiner {action} failed: {(r.stdout + r.stderr).strip()}")
 
 
 @contextlib.contextmanager
-def karabiner_released(pid: int):
+def karabiner_released():
     """Karabiner seizes keyboards, which makes any other open fail with 'exclusive access'.
-    Tell it to ignore this keyboard for the write, then put the config back exactly."""
-    if sys.platform != "darwin" or not KARABINER_CFG.exists():
+    Stop its user agents for the write, as its menu's Quit does, and start them again after.
+    (Editing karabiner.json to ignore the device is unreliable, and breaks a symlinked config.)"""
+    if sys.platform != "darwin" or not KARABINER_AGENTS.exists() or not karabiner_running():
         yield
         return
-    original = KARABINER_CFG.read_bytes()
-    cfg = json.loads(original)
-    profile = next(p for p in cfg["profiles"] if p.get("selected"))
-    profile.setdefault("devices", []).append(
-        {"identifiers": {"is_keyboard": True, "vendor_id": RK_VID, "product_id": pid}, "ignore": True})
-    KARABINER_CFG.write_text(json.dumps(cfg, indent=4))
+    print("stopping Karabiner-Elements for the write…")
+    karabiner_agents("unregister-core-agents")
     try:
-        time.sleep(3)  # Karabiner reloads its config and releases the device
         yield
     finally:
-        KARABINER_CFG.write_bytes(original)
+        karabiner_agents("register-core-agents")
+        print("Karabiner-Elements restarted")
+
+
+def open_device(path: bytes, timeout: float = 10):
+    """Open the config interface, retrying while another process (Karabiner, letting go) still holds it."""
+    import hid
+    deadline = time.monotonic() + timeout
+    while True:
+        dev = hid.device()
+        try:
+            dev.open_path(path)
+            return dev
+        except OSError:
+            err = dev.error() if hasattr(dev, "error") else ""
+            if "exclusive" in str(err) and time.monotonic() < deadline:
+                time.sleep(0.5)
+                continue
+            if "exclusive" in str(err):
+                raise typer.Exit(f"could not open the keyboard: another app holds it exclusively ({err}). "
+                                 "Quit Karabiner-Elements or any other keyboard remapper, then retry.")
+            raise typer.Exit(
+                f"could not open the keyboard ({err or 'no detail from hidapi'}). On macOS, opening a keyboard "
+                "needs Input Monitoring for the app running this command (System Settings > Privacy & Security > "
+                "Input Monitoring); quit and reopen that app after granting it.")
 
 
 def send(pid: int, layout: list[dict], overrides: dict[int, int], write: bool):
@@ -293,15 +330,8 @@ def send(pid: int, layout: list[dict], overrides: dict[int, int], write: bool):
         # hidapi seizes devices on macOS by default; Karabiner already holds the keyboard.
         ctypes.CDLL(hid.__file__).hid_darwin_set_open_exclusive(0)
     path = config_interface(pid)["path"]
-    with karabiner_released(pid):
-        dev = hid.device()
-        try:
-            dev.open_path(path)
-        except OSError:
-            raise typer.Exit(
-                "could not open the keyboard. On macOS, opening a keyboard needs Input Monitoring for the app "
-                "running this command (System Settings > Privacy & Security > Input Monitoring); "
-                "quit and reopen that app after granting it.")
+    with karabiner_released():
+        dev = open_device(path)
         try:
             for b in buffers:
                 if dev.send_feature_report(b) != len(b):
