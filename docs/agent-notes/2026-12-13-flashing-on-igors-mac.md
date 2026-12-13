@@ -2,26 +2,15 @@
 
 How the first successful `rkkb apply configs/igor-mac.toml --write` actually went, and what to do next time.
 
-## TL;DR: the recipe that works
+## TL;DR: just run it (fixed later the same day)
 
 ```bash
-H="/Applications/Karabiner-Elements.app/Contents/Helpers"
-AGENTS="$H/Karabiner-Elements Non-Privileged Agents v3.app/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v3"
-
-"$AGENTS" unregister-core-agents          # Karabiner lets go of the keyboard (same as its menu "Quit")
-sleep 3
-cd ~/gits/kludge-cli   # or wherever it is cloned
-uv run rkkb list                          # expect PID 0220
-# Skip rkkb's own Karabiner workaround: it doesn't work here and it breaks the config symlink (see below)
-uv run python -c "
-import contextlib, rkkb
-rkkb.karabiner_released = lambda pid: contextlib.nullcontext()
-rkkb.app(['apply', 'configs/igor-mac.toml', '--write'], standalone_mode=False)
-"
-"$AGENTS" register-core-agents            # Karabiner back on
+uv run rkkb list                                  # expect PID 0220, wired by USB
+uv run rkkb apply configs/igor-mac.toml --write   # stops Karabiner's agents for the write, then restarts them
 ```
 
-Expect `sent 9 reports; saved overrides to ~/.config/rkkb/0220.json`.
+Expect `sent 9 reports; saved overrides to ~/.config/rkkb/0220.json` and `Karabiner-Elements restarted`.
+The history below explains why `rkkb` now handles Karabiner this way.
 
 ## What tripped us up
 
@@ -49,8 +38,9 @@ Expect `sent 9 reports; saved overrides to ~/.config/rkkb/0220.json`.
 5. **Only the user-level Karabiner agents need stopping.** After `unregister-core-agents`, the root
    `Karabiner-Core-Service` daemon keeps running, but the device opens fine. Don't touch the privileged daemons.
 
-## Tool fixes worth making (not done yet)
+## Tool fixes (done)
 
-- Report the real hidapi error (`dev.error()`) instead of always blaming Input Monitoring.
-- Replace the `karabiner.json` edit with `unregister-core-agents` / `register-core-agents` around the write
-  (in a `finally`), or at least resolve the symlink and verify the device actually opened before going on.
+- `open_device` reports the real hidapi error, and only blames Input Monitoring when the device isn't held exclusively.
+  It retries for up to 10 s while Karabiner lets go.
+- `karabiner_released` no longer edits `karabiner.json`. It runs `unregister-core-agents` / `register-core-agents`
+  (the second one in a `finally`) only when the Karabiner core agent is running.

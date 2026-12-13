@@ -52,3 +52,56 @@ def test_igor_mac_config_has_one_esc():
     cfg = tomllib.loads((Path(__file__).parent / "configs/igor-mac.toml").read_text())
     got = rkkb.resolve(rkkb.load_layout(0xD7), cfg.items())
     assert got[1] == 0x2900 and got[7] == 0x3500  # Esc on M1, the old Esc key sends `
+
+
+class FakeDevice:
+    """Stands in for hid.device(): fails to open with `error` for the first `failures` tries."""
+    tries = 0
+
+    def __init__(self, error, failures):
+        self.err, self.failures = error, failures
+
+    def open_path(self, path):
+        FakeDevice.tries += 1
+        if FakeDevice.tries <= self.failures:
+            raise OSError("open failed")
+
+    def error(self):
+        return self.err
+
+
+def fake_hid(monkeypatch, error, failures):
+    import sys
+    import types
+    FakeDevice.tries = 0
+    monkeypatch.setitem(sys.modules, "hid", types.SimpleNamespace(device=lambda: FakeDevice(error, failures)))
+    monkeypatch.setattr(rkkb.time, "sleep", lambda s: None)
+
+
+def exit_message(fn):
+    import typer
+    try:
+        fn()
+    except typer.Exit as e:
+        return str(e.exit_code)
+    raise AssertionError("expected typer.Exit")
+
+
+EXCLUSIVE = "hid_open_path: (0xE00002C5) (iokit/common) exclusive access and device already open"
+
+
+def test_open_retries_while_device_is_held(monkeypatch):
+    fake_hid(monkeypatch, EXCLUSIVE, failures=2)
+    assert rkkb.open_device(b"p") is not None and FakeDevice.tries == 3
+
+
+def test_open_reports_exclusive_holder_not_input_monitoring(monkeypatch):
+    fake_hid(monkeypatch, EXCLUSIVE, failures=10**6)
+    msg = exit_message(lambda: rkkb.open_device(b"p", timeout=0))
+    assert "exclusively" in msg and "Input Monitoring" not in msg
+
+
+def test_open_other_failure_points_at_input_monitoring(monkeypatch):
+    fake_hid(monkeypatch, "not permitted", failures=10**6)
+    msg = exit_message(lambda: rkkb.open_device(b"p", timeout=0))
+    assert "Input Monitoring" in msg and "not permitted" in msg

@@ -75,24 +75,19 @@ overwritten by the next write.
 - **Input Monitoring.** Opening a keyboard needs Input Monitoring permission for the terminal app running
   `rkkb` (System Settings → Privacy & Security → Input Monitoring). An app that was updated while it was running
   must be restarted before the permission applies to it.
-- **"could not open the keyboard" doesn't always mean Input Monitoring.** `rkkb` shows that message for any
-  failure to open. If the permission is already granted, the usual cause is another app holding the keyboard
-  exclusively (hidapi: `exclusive access and device already open`), almost always Karabiner-Elements.
-- **Karabiner-Elements** holds keyboards exclusively. `rkkb` tries to make Karabiner skip the keyboard for the few
-  seconds of a write by editing `~/.config/karabiner/karabiner.json`, then restores it byte for byte. That doesn't
-  always release the keyboard. If `karabiner.json` is a symlink (for example into a dotfiles repo), Karabiner may
-  not reload, and it can replace the symlink with a regular file. What works reliably is stopping Karabiner's
-  user agents for the write, the same thing its menu **Quit** does:
+- **Karabiner-Elements** holds keyboards exclusively. When it's running, `rkkb --write` stops Karabiner's user
+  agents for the few seconds of the write and starts them again afterwards, even if the write fails. That's the same
+  thing Karabiner's menu **Quit** does. `karabiner.json` isn't touched. The root Karabiner daemon keeps running; it
+  doesn't hold the keyboard. To do it by hand:
 
   ```bash
   AGENTS="/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Elements Non-Privileged Agents v3.app/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v3"
   "$AGENTS" unregister-core-agents   # Karabiner lets go of the keyboard
-  rkkb apply configs/igor-mac.toml --write
   "$AGENTS" register-core-agents     # Karabiner back on
   ```
 
-  The root Karabiner daemon can keep running. Other apps that only read keyboards (Wispr Flow, for example) don't
-  block the write.
+- **"another app holds it exclusively"** means some other remapper still has the keyboard grabbed. Quit it and
+  retry. Apps that only read keyboards (Wispr Flow, for example) don't block the write.
 
 ## Where the data comes from
 
