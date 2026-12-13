@@ -8,9 +8,20 @@ Kludge Knight's remap path, so you can script it: `rkkb map m1=esc --write`.
 
 ## Status
 
-- **Tested on one keyboard:** the RK SPLIT70 three-mode (RK-S70 split, USB product ID `0x00D7`), on macOS.
-- **Byte-verified:** the encoder reproduces USB captures of RK's own Windows software writing to an S70, in
-  both the factory keymap and the macro keys set to media keys (`test_rkkb.py`).
+- **Tested on the RK S70 split, on macOS.** It ships under two USB product IDs, and both work:
+
+  | PID | Kludge Knight's name |
+  |---|---|
+  | `0x00D7` | RK SPLIT70 three-mode |
+  | `0x0220` | RK-S70 Keyboard |
+
+  The `0x0220` board names itself "Bluetooth Keyboard" in `rkkb list` even when it's wired by USB: that's a generic
+  product string, not the connection.
+
+  The two layouts have the same 74 keys in the same slots, including the M1–M5 macro column, so the same keymap
+  file works on either. Only the factory defaults of M3 and M5 differ.
+- **Byte-verified:** the encoder reproduces USB captures of RK's own Windows software writing to an S70 (`0x00D7`),
+  in both the factory keymap and the macro keys set to media keys (`test_rkkb.py`).
 - Other RK models with a Kludge Knight layout should work in principle, but they are untested. Try a dry run
   first, and keep `rkkb reset --write` handy.
 - **Remapping only.** No macros (RK's macro protocol hasn't been reverse-engineered) and no lighting.
@@ -64,8 +75,24 @@ overwritten by the next write.
 - **Input Monitoring.** Opening a keyboard needs Input Monitoring permission for the terminal app running
   `rkkb` (System Settings → Privacy & Security → Input Monitoring). An app that was updated while it was running
   must be restarted before the permission applies to it.
-- **Karabiner-Elements** holds keyboards exclusively. `rkkb` tells Karabiner to skip the keyboard for the few
-  seconds of a write, then restores `~/.config/karabiner/karabiner.json` byte for byte.
+- **"could not open the keyboard" doesn't always mean Input Monitoring.** `rkkb` shows that message for any
+  failure to open. If the permission is already granted, the usual cause is another app holding the keyboard
+  exclusively (hidapi: `exclusive access and device already open`), almost always Karabiner-Elements.
+- **Karabiner-Elements** holds keyboards exclusively. `rkkb` tries to make Karabiner skip the keyboard for the few
+  seconds of a write by editing `~/.config/karabiner/karabiner.json`, then restores it byte for byte. That doesn't
+  always release the keyboard. If `karabiner.json` is a symlink (for example into a dotfiles repo), Karabiner may
+  not reload, and it can replace the symlink with a regular file. What works reliably is stopping Karabiner's
+  user agents for the write, the same thing its menu **Quit** does:
+
+  ```bash
+  AGENTS="/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Elements Non-Privileged Agents v3.app/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v3"
+  "$AGENTS" unregister-core-agents   # Karabiner lets go of the keyboard
+  rkkb apply configs/igor-mac.toml --write
+  "$AGENTS" register-core-agents     # Karabiner back on
+  ```
+
+  The root Karabiner daemon can keep running. Other apps that only read keyboards (Wispr Flow, for example) don't
+  block the write.
 
 ## Where the data comes from
 

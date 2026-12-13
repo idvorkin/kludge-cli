@@ -1,4 +1,4 @@
-# Igor's default Mac setup for the RK SPLIT70 (PID 0x00D7), in the keyboard's Mac mode (Fn+S).
+# Igor's default Mac setup for the RK S70 split (PID 0x00D7 or 0x0220; same slots), in the keyboard's Mac mode (Fn+S).
 # rkkb apply configs/igor-mac.toml --write
 
 m1 = "esc"
